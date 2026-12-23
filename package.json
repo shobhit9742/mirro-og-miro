@@ -28,7 +28,12 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.58.0",
-    "mongodb-memory-server": "^10.4.0",
+    "mongodb-memory-server": "^12.1.0",
     "vite": "^7.3.0"
+  },
+  "overrides": {
+    "@vercel/queue": {
+      "minimatch": "11.0.22"
+    }
   }
 }
