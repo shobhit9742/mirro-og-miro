@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { prefetchBoard } from './prefetch-board.js';
 const backend = process.env.VITE_BACKEND_ORIGIN;
 if (process.env.VERCEL === '1') {
   const url = backend && URL.parse(backend);
@@ -9,9 +10,13 @@ if (process.env.VERCEL === '1') {
 
 export default defineConfig({
   plugins: backend ? [{
-    name: 'mirro-backend-preconnect',
+    name: 'mirro-board-prefetch',
     transformIndexHtml() {
-      return [{tag:'link', attrs:{rel:'preconnect',href:backend,crossorigin:'anonymous'}}];
+      const origin = JSON.stringify(new URL(backend).origin);
+      return [
+        {tag:'link', attrs:{rel:'preconnect',href:backend,crossorigin:'anonymous'}, injectTo:'head-prepend'},
+        {tag:'script', children:'(' + prefetchBoard.toString() + ')(' + origin + ');', injectTo:'head-prepend'}
+      ];
     }
   }] : [],
   server: {

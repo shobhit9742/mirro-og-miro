@@ -297,6 +297,23 @@ try {
   const fresh=await browser.newContext({viewport:{width:1440,height:900}});
   const benchmark=await fresh.newPage();
   await benchmark.routeWebSocket('**/sync/**', () => {});
+  let requestedBeforeBundle = false;
+  let bundleReleased = false;
+  let releaseBundle;
+  const release = new Promise(resolve => { releaseBundle = resolve; });
+  benchmark.on('request', (req) => {
+    if (req.url().endsWith('/access?state=1') && req.method() === 'GET') {
+      requestedBeforeBundle = !bundleReleased;
+      releaseBundle();
+    }
+  });
+  if (gateway) {
+    await benchmark.route('**/assets/*.js', async (route) => {
+      await Promise.race([release,delay(1500)]);
+      bundleReleased = true;
+      await route.continue();
+    });
+  }
   const stateResponse = benchmark.waitForResponse(
     response => response.url().endsWith('/access?state=1') && response.request().method() === 'GET'
   );
@@ -307,7 +324,10 @@ try {
   console.log('Cold browser navigation to 2,000 rendered objects: '+elapsed+' ms');
   const stateHeaders = (await stateResponse).headers();
   assert.equal(stateHeaders['cache-control'],'private, no-store');
-  if (gateway) assert.equal(stateHeaders['content-encoding'],'gzip');
+  if (gateway) {
+    assert.equal(stateHeaders['content-encoding'],'gzip');
+    assert.ok(requestedBeforeBundle,'Board snapshot should start before the application bundle is released');
+  }
   await benchmark.getByText('Connecting',{exact:true}).waitFor();
   assert.ok(elapsed < 2000,'2,000-object benchmark exceeded 2 seconds');
 } finally {

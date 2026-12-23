@@ -25,7 +25,8 @@ export function useBoard(board, token) {
     const remote = Symbol('remote');
     const ai = Symbol('facilitator');
     const undo = new Y.UndoManager(map,{trackedOrigins:new Set([local,ai]),captureTimeout:0});
-    const initialRequest = new AbortController();
+    const prefetched = window.takeMirroBoardPrefetch?.(board,token);
+    const initialRequest = prefetched?.controller || new AbortController();
     let persistence;
     let ws, timer, render, ready = false, closed = false, rejected = false, lastCursor = 0, userId, currentRole, ownPeer;
     const schedule = () => {
@@ -124,10 +125,11 @@ export function useBoard(board, token) {
       undo:() => { if (editable(currentRole)) undo.undo(); },
       redo:() => { if (editable(currentRole)) undo.redo(); }
     });
-    fetch(apiOrigin + '/api/boards/' + board + '/access?state=1', {
+    const initialState = prefetched?.response || fetch(apiOrigin + '/api/boards/' + board + '/access?state=1', {
       headers:{authorization:'Bearer ' + token}, signal:initialRequest.signal
-    }).then(async (response) => {
-      if (!response.ok) return;
+    });
+    initialState.then(async (response) => {
+      if (!response?.ok) return;
       const access = await response.json();
       if (closed) return;
       setTitle(access.title);
