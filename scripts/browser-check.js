@@ -296,11 +296,19 @@ try {
   await get(sync+'/health');
   const fresh=await browser.newContext({viewport:{width:1440,height:900}});
   const benchmark=await fresh.newPage();
+  await benchmark.routeWebSocket('**/sync/**', () => {});
+  const stateResponse = benchmark.waitForResponse(
+    response => response.url().endsWith('/access?state=1') && response.request().method() === 'GET'
+  );
   const started=performance.now();
   await open(benchmark,large.board_id,large.viewer_token);
   await benchmark.waitForFunction(() => document.querySelectorAll('.object-text').length===2000);
   const elapsed=Math.round(performance.now()-started);
   console.log('Cold browser navigation to 2,000 rendered objects: '+elapsed+' ms');
+  const stateHeaders = (await stateResponse).headers();
+  assert.equal(stateHeaders['cache-control'],'private, no-store');
+  if (gateway) assert.equal(stateHeaders['content-encoding'],'gzip');
+  await benchmark.getByText('Connecting',{exact:true}).waitFor();
   assert.ok(elapsed < 2000,'2,000-object benchmark exceeded 2 seconds');
 } finally {
   if (browser) await browser.close();

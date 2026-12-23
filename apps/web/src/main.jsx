@@ -87,8 +87,7 @@ function Lobby({token,onToken,share}) {
 }
 
 function Board({board,token}) {
-  const {session,objects,presence,role,status} = useBoard(board,token);
-  const [title,setTitle] = useState('Whiteboard');
+  const {session,objects,presence,role,status,title} = useBoard(board,token);
   const [view,setView] = useState({x:0,y:0,k:1});
   const [tool,setTool] = useState('select');
   const [selected,setSelected] = useState(() => { const id = new URLSearchParams(location.search).get("object"); return id ? [id] : []; });
@@ -121,7 +120,6 @@ function Board({board,token}) {
   const safe = async (action) => {
     try { await action(); } catch (error) { setNotice(error.message); }
   };
-  useEffect(() => { call('/access').then(({title}) => setTitle(title)).catch((error) => setNotice(error.message)); },[board,token]);
   useEffect(() => {
     if (panel !== 'comments') return;
     const refresh = () => safe(async () => {

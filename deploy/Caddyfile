@@ -3,7 +3,12 @@
 }
 
 {$MIRRO_BACKEND_SITE} {
+	@initialState {
+		path /api/boards/*/access
+		query state=1
+	}
 	handle /api/* {
+		encode @initialState gzip
 		reverse_proxy {$API_ORIGIN:127.0.0.1:3000}
 	}
 	handle /sync/* {

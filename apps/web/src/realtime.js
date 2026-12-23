@@ -1,7 +1,7 @@
 import {useEffect, useState} from 'react';
 import * as Y from 'yjs';
 import {IndexeddbPersistence} from 'y-indexeddb';
-import {boardSocketUrl} from './endpoints.js';
+import {apiOrigin,boardSocketUrl} from './endpoints.js';
 
 const encode = (data) => {
   let binary = '';
@@ -14,6 +14,7 @@ export const editable = (role) => role === 'owner' || role === 'editor';
 export function useBoard(board, token) {
   const [session,setSession] = useState(null);
   const [objects,setObjects] = useState([]);
+  const [title,setTitle] = useState('Whiteboard');
   const [presence,setPresence] = useState({});
   const [role,setRole] = useState(null);
   const [status,setStatus] = useState('Connecting');
@@ -24,6 +25,7 @@ export function useBoard(board, token) {
     const remote = Symbol('remote');
     const ai = Symbol('facilitator');
     const undo = new Y.UndoManager(map,{trackedOrigins:new Set([local,ai]),captureTimeout:0});
+    const initialRequest = new AbortController();
     let persistence;
     let ws, timer, render, ready = false, closed = false, rejected = false, lastCursor = 0, userId, currentRole, ownPeer;
     const schedule = () => {
@@ -122,6 +124,17 @@ export function useBoard(board, token) {
       undo:() => { if (editable(currentRole)) undo.undo(); },
       redo:() => { if (editable(currentRole)) undo.redo(); }
     });
+    fetch(apiOrigin + '/api/boards/' + board + '/access?state=1', {
+      headers:{authorization:'Bearer ' + token}, signal:initialRequest.signal
+    }).then(async (response) => {
+      if (!response.ok) return;
+      const access = await response.json();
+      if (closed) return;
+      setTitle(access.title);
+      if (!ready && access.update) Y.applyUpdate(doc,decode(access.update),remote);
+    }).catch(() => {
+      // The WebSocket and local cache remain available when the initial request fails.
+    });
     crypto.subtle.digest('SHA-256',new TextEncoder().encode(token)).then(async (hash) => {
       if (closed) return;
       persistence = new IndexeddbPersistence('mirro:' + board + ':' + encode(new Uint8Array(hash)),doc);
@@ -130,6 +143,7 @@ export function useBoard(board, token) {
     }).catch(() => { if (!closed) connect(); });
     return () => {
       closed = true;
+      initialRequest.abort();
       clearTimeout(timer);
       window.removeEventListener('offline',offline);
       window.removeEventListener('online',connect);
@@ -139,5 +153,5 @@ export function useBoard(board, token) {
       doc.destroy();
     };
   },[board,token]);
-  return {session,objects,presence,role,status};
+  return {session,objects,presence,role,status,title};
 }

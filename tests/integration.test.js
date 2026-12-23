@@ -88,6 +88,18 @@ test('MongoDB-backed evaluator, permissions, concurrent Yjs updates, history, wo
   assert.equal((await request(path+'/objects','GET')).status,401);
   const another=(await request('/eval/session','POST',undefined,{})).body;
   assert.equal((await request(path+'/objects','GET',another.owner_token)).status,403);
+  assert.equal((await request(path+'/access?state=1','GET',another.owner_token)).status,403);
+  assert.equal((await request(path+'/access?state=1','GET')).status,401);
+  const initial = await request(path+'/access?state=1','GET',viewer);
+  assert.equal(initial.status,200);
+  const initialDoc = new Y.Doc();
+  try {
+    Y.applyUpdate(initialDoc,Buffer.from(initial.body.update,'base64'));
+    assert.equal(initialDoc.getMap('objects').get(key).get('text'),'First thought');
+  } finally {
+    initialDoc.destroy();
+  }
+  assert.equal((await request(path+'/access','GET',viewer)).body.update,undefined);
   assert.equal((await request(path+'/objects/'+key,'PATCH',commenter,{text:'denied'})).status,403);
   assert.equal((await request(path+'/comments','POST',commenter,{object:key,text:'A comment'})).status,201);
   assert.equal((await request(path+'/comments','POST',viewer,{object:key,text:'Denied'})).status,403);

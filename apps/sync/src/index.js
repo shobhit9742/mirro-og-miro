@@ -108,6 +108,11 @@ app.use('/internal', (req, res, next) => {
   assert(isInternal(req.get('x-internal-secret')), 403, 'Internal access required');
   next();
 });
+app.get('/internal/:board/state', async (req, res) => {
+  const update = await run(req.params.board, ({doc}) => encode(Y.encodeStateAsUpdate(doc)));
+  res.json({update});
+});
+
 app.get('/internal/:board/objects', async (req, res) => {
   res.json(await run(req.params.board, ({doc}) => ({ objects: values(doc) })));
 });

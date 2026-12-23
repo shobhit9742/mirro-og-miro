@@ -158,7 +158,15 @@ app.post('/api/boards', async (req, res) => {
 const route = app.route.bind(app);
 const prefix = '/api/boards/:board';
 app.use(prefix, boardAccess);
-app.get(prefix + '/access', (req, res) => res.json({role: req.role, name: req.user.name, userId: req.user._id, title: req.board.title}));
+app.get(prefix + '/access', async (req, res) => {
+  const access = {role: req.role, name: req.user.name, userId: req.user._id, title: req.board.title};
+  if (req.query.state === '1') {
+    res.set('Cache-Control', 'private, no-store');
+    const state = await sync(internal(req, '/state'), undefined, 'GET');
+    return res.json({...access, update: state.update});
+  }
+  res.json(access);
+});
 app.post(prefix + '/members', requireOwner, async (req, res) => {
   const target = await users.findOne({email: email.parse(req.body.email)});
   assert(target && target._id !== req.user._id, 404, 'Member not found');
