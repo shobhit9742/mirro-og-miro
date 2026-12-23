@@ -2,15 +2,25 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
   "installCommand": "npm ci",
-  "buildCommand": "MIRRO_SNAPSHOT_PROXY=1 npm run build",
+  "buildCommand": "MIRRO_VERCEL=1 npm run build",
   "outputDirectory": "apps/web/dist",
-  "rewrites": [
-    {
-      "source": "/api/boards/:id/access",
-      "has": [{ "type": "query", "key": "state", "value": "1" }],
-      "destination": "https://mirro-og-miro-backend.onrender.com/api/boards/:id/access"
-    },
-    { "source": "/boards/:id", "destination": "/index.html" },
-    { "source": "/share/:key", "destination": "/index.html" }
+  "regions": ["pdx1"],
+  "functions": {
+    "api/mirro.js": { "maxDuration": 300 },
+    "api/facilitator.js": {
+      "maxDuration": 120,
+      "experimentalTriggers": [{
+        "type": "queue/v2beta",
+        "topic": "mirro-facilitator",
+        "retryAfterSeconds": 20,
+        "maxDeliveries": 5
+      }]
+    }
+  },
+  "routes": [
+    { "src": "/api/(auth|eval|boards|workspaces|share|notifications|health|me)(/.*)?", "dest": "/api/mirro?__route=$1$2" },
+    { "src": "/sync/([^/]+)", "dest": "/api/mirro?__board=$1" },
+    { "handle": "filesystem" },
+    { "src": "/(boards|share)/[^/]+", "dest": "/index.html" }
   ]
 }

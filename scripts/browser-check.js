@@ -3,10 +3,14 @@ import {once} from 'node:events';
 import {createServer} from 'node:http';
 import {spawn} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
-import {MongoMemoryServer} from 'mongodb-memory-server';
+import {MongoMemoryReplSet,MongoMemoryServer} from 'mongodb-memory-server';
+import {MongoClient} from 'mongodb';
+import * as Y from 'yjs';
+import {createBoardStore} from '../apps/sync/src/distributed.js';
 import {chromium} from '@playwright/test';
 
-const mongo=await MongoMemoryServer.create();
+const distributed=process.env.MIRRO_VERCEL==='1';
+const mongo=distributed ? await MongoMemoryReplSet.create({replSet:{count:1}}) : await MongoMemoryServer.create();
 const api='http://127.0.0.1:13840';
 const sync='http://127.0.0.1:13841';
 const web='http://127.0.0.1:13842';
@@ -42,10 +46,10 @@ await once(provider,'listening');
 const providerUrl='http://127.0.0.1:'+provider.address().port+'/v1';
 const env={...process.env,MONGO_URL:mongo.getUri(),MONGO_DB:'mirro_browser',EVAL_ENABLED:'true',
   API_PORT:'13840',API_ORIGIN:api,SYNC_PORT:'13841',SYNC_ORIGIN:sync,INTERNAL_SECRET:secret,AI_API_KEY:'local-provider-test-key',AI_BASE_URL:providerUrl,MIRRO_WEB_ORIGIN:gateway ? web : ''};
-const children=[
-  ['apps/api/src/index.js'],
-  ['apps/sync/src/index.js'],
-  ['apps/worker/src/index.js'],
+const serverArgs=distributed ? [
+  ['scripts/serve-vercel-local.js','13840'],['scripts/serve-vercel-local.js','13841']
+] : [['apps/api/src/index.js'],['apps/sync/src/index.js'],['apps/worker/src/index.js']];
+const children=[...serverArgs,
   ['node_modules/vite/bin/vite.js','preview','apps/web','--host','127.0.0.1','--port','13842','--strictPort']
 ].map((args) => spawn(process.execPath,args,{env,stdio:['ignore','ignore','inherit']}));
 if (gateway) {
@@ -68,7 +72,8 @@ async function get(url) {
 }
 
 try {
-  await Promise.all([get(api+'/api/health'),get(sync+'/health'),get(web)]);
+  const syncHealth=sync+(distributed?'/api/health':'/health');
+  await Promise.all([get(api+'/api/health'),get(syncHealth),get(web)]);
   if (gateway) {
     await get(backend+'/api/health');
     const blocked = await fetch(backend+'/internal/anything');
@@ -281,7 +286,23 @@ try {
   console.log('M6: all three provider-backed worker jobs passed using a local provider stub; results synced and each was undoable.');
 
   const large=await provision();
-  for (let page=0;page<10;page++) {
+  if (distributed) {
+    const client=await new MongoClient(env.MONGO_URL).connect();
+    const doc=new Y.Doc();
+    try {
+      const store=await createBoardStore(client.db(env.MONGO_DB));
+      const map=doc.getMap('objects');
+      for (let n=0;n<2000;n++) {
+        map.set(crypto.randomUUID(),new Y.Map(Object.entries({
+          type:'sticky',x:n%50*180,y:Math.floor(n/50)*130,w:160,h:106,text:'Object '+(n+1)
+        })));
+      }
+      await store.update(large.board_id,Buffer.from(Y.encodeStateAsUpdate(doc)).toString('base64'));
+    } finally {
+      doc.destroy();
+      await client.close();
+    }
+  } else for (let page=0;page<10;page++) {
     const objects=Array.from({length:200},(_,i) => {
       const n=page*200+i;
       return {type:'sticky',x:n%50*180,y:Math.floor(n/50)*130,w:160,h:106,text:'Object '+(n+1)};
@@ -292,8 +313,8 @@ try {
     assert.equal(response.status,200);
   }
   await stop(children[1]);
-  children[1]=spawn(process.execPath,['apps/sync/src/index.js'],{env,stdio:['ignore','ignore','inherit']});
-  await get(sync+'/health');
+  children[1]=spawn(process.execPath,serverArgs[1],{env,stdio:['ignore','ignore','inherit']});
+  await get(syncHealth);
   const fresh=await browser.newContext({viewport:{width:1440,height:900}});
   const benchmark=await fresh.newPage();
   await benchmark.routeWebSocket('**/sync/**', () => {});
@@ -307,7 +328,7 @@ try {
       releaseBundle();
     }
   });
-  if (gateway) {
+  if (gateway || distributed) {
     await benchmark.route('**/assets/*.js', async (route) => {
       await Promise.race([release,delay(1500)]);
       bundleReleased = true;
@@ -324,10 +345,8 @@ try {
   console.log('Cold browser navigation to 2,000 rendered objects: '+elapsed+' ms');
   const stateHeaders = (await stateResponse).headers();
   assert.equal(stateHeaders['cache-control'],'private, no-store');
-  if (gateway) {
-    assert.equal(stateHeaders['content-encoding'],'gzip');
-    assert.ok(requestedBeforeBundle,'Board snapshot should start before the application bundle is released');
-  }
+  if (gateway) assert.equal(stateHeaders['content-encoding'],'gzip');
+  if (gateway || distributed) assert.ok(requestedBeforeBundle,'Board snapshot should start before the application bundle is released');
   await benchmark.getByText('Connecting',{exact:true}).waitFor();
   assert.ok(elapsed < 2000,'2,000-object benchmark exceeded 2 seconds');
 } finally {

@@ -4,9 +4,15 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { assert, canEdit, connect, errorHandler, id, internalSecret, role, sync } from '../../../packages/shared/index.js';
 
-const db = await connect();
-internalSecret();
-const app = express();
+export const db = await connect();
+if (process.env.MIRRO_VERCEL !== '1') internalSecret();
+export const app = express();
+let boardTransport = sync;
+let enqueueJob;
+export function configureRuntime({transport,enqueue}) {
+  boardTransport = transport;
+  enqueueJob = enqueue;
+}
 const store = (name) => db.collection(name);
 const users = store('users');
 const sessions = store('sessions');
@@ -56,28 +62,36 @@ async function session(user, board, grant) {
   await sessions.insertOne({_id: digest(token), user, board, grant, expires: new Date(Date.now() + (board ? 1 : 14) * 86400000)});
   return token;
 }
-async function authenticate(req, res, next) {
-  const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.get('authorization') || '')?.[1];
-  assert(token, 401, 'Bearer token required');
+async function sessionIdentity(token) {
+  assert(typeof token==='string' && /^[A-Za-z0-9_-]{43}$/.test(token), 401, 'Bearer token required');
   const current = await sessions.findOne({_id: digest(token), expires: {$gt: new Date()}});
   assert(current, 401, 'Session expired');
   const user = await users.findOne({_id: current.user});
   assert(user, 401, 'User not found');
-  req.user = user;
-  req.session = current;
+  return {user,session:current};
+}
+async function authenticate(req, res, next) {
+  const token = /^Bearer (.+)$/.exec(req.get('authorization') || '')?.[1];
+  Object.assign(req,await sessionIdentity(token));
   next();
 }
-async function boardAccess(req, res, next) {
-  const board = await boards.findOne({_id: id.parse(req.params.board)});
+async function findBoardAccess(boardId,user,session) {
+  const board = await boards.findOne({_id:id.parse(boardId)});
   assert(board, 404, 'Board not found');
-  const {user, session} = req;
   assert(!session.board || session.board === board._id, 403, 'Board access denied');
   const share = session.grant && await shares.findOne({_id: session.grant, board: board._id, expires: {$gt: new Date()}});
   const access = board.owner === user._id ? 'owner' : board.members[user._id] || share?.role;
   assert(access, 403, 'Board access denied');
-  req.board = board;
-  req.role = access;
+  return {board,role:access};
+}
+async function boardAccess(req,res,next) {
+  Object.assign(req,await findBoardAccess(req.params.board,req.user,req.session));
   next();
+}
+export async function permission(boardId, token) {
+  const {user,session}=await sessionIdentity(token);
+  const {role}=await findBoardAccess(boardId,user,session);
+  return {role,name:user.name,userId:user._id};
 }
 const requireEdit = (req, res, next) => { assert(canEdit(req.role), 403, 'Editing permission required'); next(); };
 const requireOwner = (req, res, next) => { assert(req.role === 'owner', 403, 'Owner permission required'); next(); };
@@ -162,7 +176,7 @@ app.get(prefix + '/access', async (req, res) => {
   const access = {role: req.role, name: req.user.name, userId: req.user._id, title: req.board.title};
   if (req.query.state === '1') {
     res.set('Cache-Control', 'private, no-store');
-    const state = await sync(internal(req, '/state'), undefined, 'GET');
+    const state = await boardTransport(internal(req, '/state'), undefined, 'GET');
     return res.json({...access, update: state.update});
   }
   res.json(access);
@@ -182,15 +196,15 @@ app.post(prefix + '/shares', requireOwner, async (req, res) => {
 });
 const internal = (req, tail) => '/internal/' + req.board._id + tail;
 route(prefix + '/objects')
-  .get(async (req, res) => res.json(await sync(internal(req, '/objects'), undefined, 'GET')))
-  .post(requireEdit, async (req, res) => res.status(201).json(await sync(internal(req, '/objects'), req.body)));
+  .get(async (req, res) => res.json(await boardTransport(internal(req, '/objects'), undefined, 'GET')))
+  .post(requireEdit, async (req, res) => res.status(201).json(await boardTransport(internal(req, '/objects'), req.body)));
 app.patch(prefix + '/objects/:key', requireEdit, async (req, res) => {
-  res.json(await sync(internal(req, '/objects/' + id.parse(req.params.key)), req.body, 'PATCH'));
+  res.json(await boardTransport(internal(req, '/objects/' + id.parse(req.params.key)), req.body, 'PATCH'));
 });
-app.get(prefix + '/history', async (req, res) => res.json(await sync(internal(req, '/history'), undefined, 'GET')));
-app.post(prefix + '/history', requireEdit, async (req, res) => res.status(201).json(await sync(internal(req, '/history'), {})));
+app.get(prefix + '/history', async (req, res) => res.json(await boardTransport(internal(req, '/history'), undefined, 'GET')));
+app.post(prefix + '/history', requireEdit, async (req, res) => res.status(201).json(await boardTransport(internal(req, '/history'), {})));
 app.post(prefix + '/restore', requireOwner, async (req, res) => {
-  res.json(await sync(internal(req, '/restore'), {seq: z.number().int().nonnegative().parse(req.body.seq)}));
+  res.json(await boardTransport(internal(req, '/restore'), {seq: z.number().int().nonnegative().parse(req.body.seq)}));
 });
 app.get(prefix + '/comments', async (req, res) => {
   res.json({comments: await comments.find({board: req.board._id}).sort({created: 1}).limit(2000).toArray()});
@@ -199,7 +213,7 @@ app.post(prefix + '/comments', async (req, res) => {
   assert(req.role !== 'viewer', 403, 'Commenting permission required');
   const object = id.parse(req.body.object);
   const text = z.string().trim().min(1).max(2000).parse(req.body.text);
-  const {objects} = await sync(internal(req, '/objects'), undefined, 'GET');
+  const {objects} = await boardTransport(internal(req, '/objects'), undefined, 'GET');
   assert(objects.some(({id}) => id === object), 404, 'Object not found');
   const mentioned = [...text.matchAll(/@([\w.+-]+@[\w.-]+\.[a-z]{2,})/gi)].map((match) => match[1].toLowerCase());
   const eligible = [req.board.owner, ...Object.keys(req.board.members)].filter((key) => key !== req.user._id);
@@ -216,6 +230,14 @@ app.post(prefix + '/jobs', requireEdit, async (req, res) => {
   assert(input.kind !== 'diagram' || input.prompt.length, 400, 'Describe your diagram');
   const job = {_id: randomUUID(), board: req.board._id, actor: req.user._id, ...input, status: 'queued', progress: 0, created: new Date()};
   await jobs.insertOne(job);
+  if (enqueueJob) {
+    try {
+      await enqueueJob(job._id);
+    } catch (error) {
+      await jobs.updateOne({_id:job._id,status:'queued'},{$set:{status:'failed',error:'Could not queue the facilitator job.'}});
+      throw error;
+    }
+  }
   res.status(202).json({id: job._id});
 });
 app.get(prefix + '/jobs/:job', async (req, res) => {
@@ -224,4 +246,4 @@ app.get(prefix + '/jobs/:job', async (req, res) => {
   res.json({status: job.status, progress: job.progress, error: job.error});
 });
 app.use(errorHandler);
-app.listen(Number(process.env.API_PORT || 3000), process.env.BIND_HOST || '127.0.0.1');
+if (process.env.MIRRO_VERCEL !== '1') app.listen(Number(process.env.API_PORT || 3000), process.env.BIND_HOST || '127.0.0.1');
