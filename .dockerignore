@@ -1,0 +1,16 @@
+*
+!Dockerfile
+!package.json
+!package-lock.json
+!apps/
+!apps/api/
+!apps/api/**
+!apps/sync/
+!apps/sync/**
+!apps/worker/
+!apps/worker/**
+!packages/
+!packages/**
+!deploy/
+!deploy/Caddyfile
+!deploy/start-backend.js

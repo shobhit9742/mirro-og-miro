@@ -1,0 +1,15 @@
+{
+	admin off
+}
+
+{$MIRRO_BACKEND_SITE} {
+	handle /api/* {
+		reverse_proxy {$API_ORIGIN:127.0.0.1:3000}
+	}
+	handle /sync/* {
+		reverse_proxy {$SYNC_ORIGIN:127.0.0.1:3001}
+	}
+	handle {
+		respond 404
+	}
+}

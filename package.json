@@ -1,0 +1,33 @@
+{
+  "name": "mirro",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env scripts/dev.js",
+    "build": "vite build apps/web",
+    "start:api": "node --env-file-if-exists=.env apps/api/src/index.js",
+    "start:sync": "node --env-file-if-exists=.env apps/sync/src/index.js",
+    "start:worker": "node --env-file-if-exists=.env apps/worker/src/index.js",
+    "test": "node --test",
+    "test:browser": "npm run build && node scripts/browser-check.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "express": "^5.2.1",
+    "mongodb": "^7.0.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "ws": "^8.18.0",
+    "y-indexeddb": "^9.0.12",
+    "yjs": "^13.6.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.58.0",
+    "mongodb-memory-server": "^10.4.0",
+    "vite": "^7.3.0"
+  }
+}
